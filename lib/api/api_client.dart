@@ -35,12 +35,19 @@ class ApiClient {
     return IOClient(httpClient);
   }
 
-  /// 伪造的客户端版本号，与官方版本保持一致。
+  /// 伪造的客户端版本号，与官方/社区客户端保持一致。
   ///
-  /// 服务端对部分接口（已实测 /api/v1/dev/start）做了最低版本校验：
-  /// 之前报 3.1.4 时返回 `{"code":-1,"msg":"请升级最新版APP"}`，启动设备必失败；
-  /// 改成 3.2.0 后同一请求返回 code 0，设备正常启动。
-  static const String _appVersion = '3.2.0';
+  /// 服务端会把这个版本号一起纳入登录验签：签名服务按 3.1.9 生成 sign，
+  /// 若请求头写 3.2.0 会返回「验签失败」（已实测）。
+  static const String _appVersion = '3.1.9';
+
+  /// 登录签名服务。新版服务端对 /api/v1/acc/login 强制校验 `sign` 查询参数：
+  /// 不带 sign 会返回 `{"code":-1,"msg":"请升级最新版应用"}`，带错则返回「验签失败」。
+  /// 签名算法在官方 App 原生层（加固 + libInnoSecure.so），这里改用社区提供的
+  /// 远程签名服务生成 sign。
+  static const String _signApiUrl =
+      'https://yuhualhh.250666.xyz/api/huishenghuo_sign.php';
+  static const String _signApiKey = 'feiwu-cnmb-nmsl';
 
   Map<String, String> get _baseHeaders => {
         'ApplicationType': '1,1',
@@ -107,9 +114,36 @@ class ApiClient {
     return ApiResponse.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
+  /// 向社区签名服务换取本次登录的 `sign`。
+  Future<String> _fetchLoginSign({
+    required String phone,
+    required String smsCode,
+  }) async {
+    final resp = await _client
+        .post(
+          Uri.parse(_signApiUrl),
+          headers: {'Content-Type': 'application/json; charset=UTF-8'},
+          body: jsonEncode({
+            'apiKey': _signApiKey,
+            'mode': 'login_app',
+            'payload': {'authCode': smsCode, 'un': phone},
+            'uid': '',
+            'token': '',
+          }),
+        )
+        .timeout(_timeout);
+    final json = jsonDecode(resp.body) as Map<String, dynamic>;
+    final sign = json['sign'];
+    if (json['code'] != 0 || sign is! String || sign.isEmpty) {
+      throw HttpException('签名服务返回异常: ${json['msg'] ?? resp.body}');
+    }
+    return sign;
+  }
+
   /// 短信验证码登录。
   Future<ApiResponse> login({required String phone, required String smsCode}) async {
-    final resp = await _post('/api/v1/acc/login', data: {
+    final sign = await _fetchLoginSign(phone: phone, smsCode: smsCode);
+    final resp = await _post('/api/v1/acc/login?sign=$sign', data: {
       'authCode': smsCode,
       'un': phone,
     });

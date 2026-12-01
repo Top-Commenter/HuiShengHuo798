@@ -101,7 +101,9 @@ class AuthProvider extends ChangeNotifier {
         notifyListeners();
         return true;
       }
-      _error = '登录失败 (code: ${resp.code})';
+      _error = resp.msg != null
+          ? '登录失败: ${resp.msg}'
+          : '登录失败 (code: ${resp.code})';
       notifyListeners();
       return false;
     } catch (e) {
